@@ -7,7 +7,7 @@ using System.IO;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using RocksmithToolkitLib;
-using RocksmithToolkitLib.Xml;
+using RocksmithToolkitLib.XML;
 using RocksmithToolkitLib.DLCPackage.Manifest;
 using RocksmithToolkitLib.DLCPackage;
 using RocksmithToolkitLib.Sng2014HSL;
@@ -136,14 +136,23 @@ namespace RocksmithToTabLib
 
             // read out attributes from .json manifest
             Attributes2014 attr;
-            using (var reader = new StreamReader(jsonFile.Data.OpenStream()))
+            try // workaround for null values in some manifests
             {
-                var manifest = JsonConvert.DeserializeObject<Manifest2014<Attributes2014>>(
-                    reader.ReadToEnd());
-                if (manifest == null)
-                    return null;
-                attr = manifest.Entries.ToArray()[0].Value.ToArray()[0].Value;
+                using (var reader = new StreamReader(jsonFile.Data.OpenStream()))
+                {
+                    var manifest = JsonConvert.DeserializeObject<Manifest2014<Attributes2014>>(
+                        reader.ReadToEnd());
+                    if (manifest == null)
+                        return null;
+                    attr = manifest.Entries.ToArray()[0].Value.ToArray()[0].Value;
+                }
             }
+            catch (Exception ex)
+            {
+                Console.WriteLine("Error processing manifest: {0}", ex.Message);
+                return null;
+            }
+     
 
             // get contents of .sng file
             Sng2014File sng = Sng2014File.ReadSng(sngFile.Data.OpenStream(), platform);

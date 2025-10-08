@@ -7,3 +7,5 @@ RocksmithToTabGUI/bin/*
 RocksmithToTabGUI/obj/*
 RocksmithToTabGUI/publish/*
 RocksmithToTab*.suo
+.idea
+/tmp
