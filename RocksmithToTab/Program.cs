@@ -1,9 +1,8 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.IO;
+using System.Linq;
 using CommandLine;
-using CommandLine.Text;
 using RocksmithToTabLib;
 using RocksmithToolkitLib.Xml;
 
@@ -14,97 +13,79 @@ namespace RocksmithToTab
     {
         static void Main(string[] args)
         {
-            // parse command line arguments
-            var options = new CmdOptions();
-            if (CommandLine.Parser.Default.ParseArguments(args, options))
+            var parser = new Parser(with => with.HelpWriter = Console.Out);
+            parser.ParseArguments<CmdOptions>(args)
+                .WithParsed(options => RunWithOptions(options))
+                .WithNotParsed(errors => HandleParseError(errors));
+        }
+
+        static void RunWithOptions(CmdOptions options)
+        {
+            if (options.InputFiles == null || !options.InputFiles.Any())
             {
-                if (options.InputFiles == null || options.InputFiles.Count == 0)
+                Console.WriteLine("No input files specified.");
+                return;
+            }
+
+            List<string> inputFiles = new List<string>();
+            foreach (var input in options.InputFiles)
+            {
+                if (Directory.Exists(input))
+                    inputFiles.AddRange(ScanDirectory(input, options.Recursive));
+                else
+                    inputFiles.AddRange(SimpleGlob(input));
+            }
+
+            Directory.CreateDirectory(options.OutputDirectory);
+
+            if (!options.XmlMode)
+            {
+                if (options.Incremental)
                 {
-                    Console.Write(options.GetUsage());
-                    return;
+                    inputFiles = FilterOldFiles(inputFiles, options.OutputDirectory);
                 }
 
-                // collect a full file list from the inputs by doing a simple glob style
-                // file matching or by scanning a given directory for eligible files
-                List<string> inputFiles = new List<string>();
-                foreach (var input in options.InputFiles)
+                for (int i = 0; i < inputFiles.Count; ++i)
                 {
-                    if (Directory.Exists(input))
-                        inputFiles.AddRange(ScanDirectory(input, options.Recursive));
-                    else
-                        inputFiles.AddRange(SimpleGlob(input));
+                    Console.WriteLine("[{0}/{1}] Opening archive {2} ...", i + 1, inputFiles.Count, Path.GetFileName(inputFiles[i]));
+                    ExportPsarc(inputFiles[i], options);
                 }
 
-                // create output dir, if necessary
-                Directory.CreateDirectory(options.OutputDirectory);
-
-                if (!options.XmlMode)
+                if (inputFiles.Count == 0)
                 {
-                    if (options.Incremental)
-                    {
-                        // only process files which were modified since the last run, we do this
-                        // by comparing their last modified date against a timestamp file we store
-                        // in the output directory
-                        inputFiles = FilterOldFiles(inputFiles, options.OutputDirectory);
-                    }
-
-                    for (int i = 0; i < inputFiles.Count; ++i)
-                    {
-                        Console.WriteLine("[{1}/{2}] Opening archive {0} ...", Path.GetFileName(inputFiles[i]), i+1, inputFiles.Count);
-                        ExportPsarc(inputFiles[i], options);
-                    }
-
-                    if (inputFiles.Count == 0)
-                    {
-                        Console.WriteLine("All files up to date. Nothing to do :)");
-                    }
-                    else
-                    {
-                        // finally, create a timestamp file in the output directory for future reference
-                        var stream = File.CreateText(Path.Combine(options.OutputDirectory, ".rs2tab.timestamp"));
-                        stream.Write(System.DateTime.UtcNow);
-                        stream.Close();
-                    }
+                    Console.WriteLine("All files up to date. Nothing to do :)");
                 }
                 else
                 {
-                    ExportXml(inputFiles, options);
+                    File.WriteAllText(Path.Combine(options.OutputDirectory, ".rs2tab.timestamp"), DateTime.UtcNow.ToString("o"));
                 }
-
+            }
+            else
+            {
+                ExportXml(inputFiles, options);
             }
         }
 
-
-
-        /// <summary>
-        /// Performs a simple glob search for files matching the pattern in path.
-        /// Note this only works at the file level, not at the directory level.
-        /// </summary>
-        static string[] SimpleGlob(string path)
+        static void HandleParseError(IEnumerable<Error> errors)
         {
-            string directory = Path.GetDirectoryName(path); 
-            string filePattern = Path.GetFileName(path); 
-
-            // if path only contains pattern then use current directory
-            if (String.IsNullOrEmpty(directory))
-                directory = Directory.GetCurrentDirectory();
-
-            if (!Directory.Exists(directory))
-                return new string[0];
-
-            var files = Directory.GetFiles(directory, filePattern);
-            return files;
+            Console.WriteLine("Failed to parse command-line arguments.");
         }
 
+        static IEnumerable<string> SimpleGlob(string pattern)
+        {
+            string directory = Path.GetDirectoryName(pattern) ?? Directory.GetCurrentDirectory();
+            string searchPattern = Path.GetFileName(pattern);
+
+            if (!Directory.Exists(directory))
+                return Enumerable.Empty<string>();
+
+            return Directory.EnumerateFiles(directory, searchPattern);
+        }
 
         static List<string> ScanDirectory(string path, bool recursive)
         {
-            SearchOption so = (recursive ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly);
-            var inputFiles = Directory.EnumerateFiles(path, "*.psarc", SearchOption.AllDirectories).ToList();
+            var inputFiles = Directory.EnumerateFiles(path, "*.psarc", recursive ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly).ToList();
 
-            // next, we need to filter for duplicates. Rocksmith dlcs usually feature two file versions,
-            // one for Mac with _m ending and one for PC with _p ending. We only need to convert either one,
-            // since the arrangements contained inside are identical.
             var baseNames = new HashSet<string>();
             var files = new List<string>();
             foreach (var file in inputFiles)
@@ -125,7 +106,6 @@ namespace RocksmithToTab
 
             return files;
         }
-
 
         static List<string> FilterOldFiles(List<string> inputFiles, string outputPath)
         {
@@ -154,7 +134,6 @@ namespace RocksmithToTab
             return files;
         }
 
-
         static void ExportPsarc(string psarcFile, CmdOptions options)
         {
             var archiveName = Path.GetFileNameWithoutExtension(psarcFile);
@@ -178,7 +157,7 @@ namespace RocksmithToTab
 
                 // collect all songs to convert
                 var toConvert = new List<SongInfo>();
-                if (options.Tracks == null || options.Tracks.Count == 0)
+                if (options.Tracks == null || !options.Tracks.Any())
                 {
                     // if nothing was specified, convert all songs
                     toConvert = toConvert.Concat(songList).ToList();
@@ -199,10 +178,10 @@ namespace RocksmithToTab
                     var score = new Score();
                     // figure out which arrangements to convert
                     var arrangements = song.Arrangements;
-                    if (options.Arrangements != null && options.Arrangements.Count > 0)
+                    if (options.Arrangements != null && options.Arrangements.Any())
                         arrangements = arrangements.Intersect(options.Arrangements).ToList();
 
-                    Console.WriteLine("({1}/{2}) Converting song {0} ...", song.Identifier, i+1, toConvert.Count);
+                    Console.WriteLine("({1}/{2}) Converting song {0} ...", song.Identifier, i + 1, toConvert.Count);
                     foreach (var arr in arrangements)
                     {
                         var arrangement = browser.GetArrangement(song.Identifier, arr);
@@ -216,7 +195,7 @@ namespace RocksmithToTab
                             // CDLC feature: optional arrangements can be generated which feature only
                             // metronome ticks, no music. However, the tab is identical to the normal
                             // track, so we don't need this unless it was explicitly requested.
-                            if (options.Arrangements == null || options.Arrangements.Count == 0)
+                            if (options.Arrangements == null || !options.Arrangements.Any())
                             {
                                 Console.WriteLine(" Arrangement {0} is a metronome track, ignore.", arr);
                                 continue;
@@ -330,8 +309,8 @@ namespace RocksmithToTab
         }
 
 
-        static GpxExporter gpxExporter = new GpxExporter();
-        static GP5File gp5Exporter = new GP5File();
+        static GpxExporter _gpxExporter = new GpxExporter();
+        static GP5File _gp5Exporter = new GP5File();
 
         static void SaveScore(Score score, string baseFileName, string outputDirectory, string outputFormat)
         {
@@ -342,15 +321,15 @@ namespace RocksmithToTab
 
             if (outputFormat == "gp5")
             {
-                gp5Exporter.ExportScore(score, basePath + ".gp5");
+                _gp5Exporter.ExportScore(score, basePath + ".gp5");
             }
             else if (outputFormat == "gpif")
             {
-                gpxExporter.ExportGpif(score, basePath + ".gpif");
+                _gpxExporter.ExportGpif(score, basePath + ".gpif");
             }
             else
             {
-                gpxExporter.ExportGPX(score, basePath + ".gpx");
+                _gpxExporter.ExportGPX(score, basePath + ".gpx");
             }
 
         }
