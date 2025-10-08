@@ -4,7 +4,7 @@ using System.IO;
 using System.Linq;
 using CommandLine;
 using RocksmithToTabLib;
-using RocksmithToolkitLib.Xml;
+using RocksmithToolkitLib.XML;
 
 
 namespace RocksmithToTab
